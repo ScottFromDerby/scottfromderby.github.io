@@ -25,7 +25,8 @@
 </form>
 <hr> 
 
-<form name="pw">Password: <input type="text" readonly name="pw" size="10"></form>
+<form name="pw">Password: <input oninput="runDecoder(this.value)" type="text" name="pw" size="10"> </form>
+<p id="pwEntryNote">test</p>
 
 <p>Special Passwords:</p>
 <a href='#' onclick="document.cheat.score.value = 5; document.cheat.level.value = 2; updatePw(); return false;">5 Lives Cheat</a></br>
@@ -87,7 +88,98 @@ function getPw() {
 
 function updatePw() {
 	document.pw.pw.value=getPw();
-	document.pw.pw.style.background = ( document.cheat.score.value >= (document.cheat.level.value-1) * 2000 ) ? "red" : "";
+	document.pw.pw.style.color = ( document.cheat.score.value >= (document.cheat.level.value-1) * 2000 ) ? "red" : "";
+        document.getElementById("pwEntryNote").textContent = "";
+}
+
+//	Gemini assisted:
+
+function decodePw(rawPw) {
+    var pw = rawPw.toUpperCase().replace(/[^A-Z]/g, '');
+    if (pw.length !== 7) {
+        return { valid: false, error: "Password must be 7 letters (A-Z)." };
+    }
+
+    // 1. Verify Check Digit
+    var body = pw.slice(0, 6);
+    var expectedChk = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[getCheckDigit(body)];
+    if (pw[6] !== expectedChk) {
+        return { valid: false, error: "Invalid checksum (expected '" + expectedChk + "', got '" + pw[6] + "')." };
+    }
+
+    // 2. Determine Campaign Level from 1st and 6th characters
+    var idx1 = cipher.indexOf(pw[0]);
+    var idx6 = cipher.indexOf(pw[5]);
+    var levelDiff = idx1 - idx6;
+
+    // Since idx1 = (lowestDigit + 4) + (level - 1) and idx6 = (lowestDigit + 4) - (level - 1),
+    // idx1 - idx6 is always 2 * (level - 1)
+    if (levelDiff < 0 || levelDiff % 2 !== 0) {
+        return { valid: false, error: "Corrupted campaign offset characters." };
+    }
+
+    var level = (levelDiff / 2) + 1;
+    if (level < 1 || level > 5) {
+        return { valid: false, error: "Campaign out of range (must be 1-5)." };
+    }
+
+    var expectedLowestDigit = ((idx1 + idx6) / 2) - 4;
+
+    // 3. Decode Score Digits using the Campaign's cipherOffset
+    var cipherOffset = (level >= 2) ? (4 * (level - 2)) : 0;
+    var score = 0;
+
+    for (var i = 1; i <= 4; i++) {
+        var digit = cipher.indexOf(pw[i]) - cipherOffset;
+        if (digit < 0 || digit > 9) {
+            return { valid: false, error: "Character '" + pw[i] + "' is not a valid score digit for Campaign #" + level + "." };
+        }
+        score = (score * 10) + digit;
+    }
+
+    // 4. Cross-check lowest score digit against the level characters
+    if ((score % 10) !== expectedLowestDigit) {
+        return { valid: false, error: "Score mismatch: level characters expect score ending in " + expectedLowestDigit + "." };
+    }
+
+    // 5. Flag Special Cheats & ROM Score Cap
+    var note = "";
+    if (score === 5) note = "Special Cheat: Sets 5 Starting Lives (keeps current campaign)";
+    else if (score === 6) note = "Special Cheat: Sets 10 Starting Lives (keeps current campaign)";
+    else if (score >= (level - 1) * 2000) note = "Warning: Exceeds normal 2,000,000/level score cap";
+
+    return {
+        valid: true,
+        level: level,
+        score: score,
+        formattedScore: ("0000" + score).slice(-4) + "000",
+        note: note
+    };
+}
+
+function runDecoder(val) {
+    var out = document.pw.pw;
+    if (val.replace(/[^A-Za-z]/g, '').length < 7) {
+        out.textContent = "";
+        return;
+    }
+
+    var res = decodePw(val);
+    document.getElementById("pwEntryNote").textContent = res.note;
+    updatePw();
+
+    if (!res.valid) {
+        out.style.color = "red";
+        document.getElementById("pwEntryNote").textContent = res.error;
+	return;
+    }
+
+    out.style.color = "green";
+    out.textContent = "Campaign #" + res.level + " | Score: " + res.formattedScore + (res.note ? " (" + res.note + ")" : "");
+
+    // Sync back to your existing generator inputs
+    document.cheat.level.value = res.level;
+    document.cheat.score.value = ("0000" + res.score).slice(-4);
 }
 
 </script>
